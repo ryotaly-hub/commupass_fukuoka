@@ -246,9 +246,18 @@ function passStructures(route) {
       });
     }
   }
+  // JR〜地下鉄〜JR の通過連絡。JRの額は前後の区間を通算した距離で決まり、区間別の額の合計とは違うので手入力にする
+  const jrThrough = isJrThrough(os);
+  if (jrThrough) {
+    out.unshift({
+      type: 'renraku', label: '連絡定期（1枚）',
+      legs: [{ op: 'renraku', from: os[0].from, to: os[2].to, ab: os.map(s => s.op) }],
+      note: '姪浜・博多乗換の全区間を1枚に。額は定期券うりばか JR の窓口で確認。',
+    });
+  }
   // 3社以上：隣り合う2社が連絡可なら「部分連絡＋分割」
   if (os.length >= 3) {
-    const through = isJrThrough(os) ? '全区間1枚の連絡定期も発売あり（額は窓口で確認）。'
+    const through = jrThrough ? ''
       : `${os.map(s => OPERATORS[s.op].name).join('〜')}通しの連絡定期は発売なし。`;
     for (let i = 0; i < os.length - 1; i++) {
       const pk = pairKey(os[i].op, os[i + 1].op);
