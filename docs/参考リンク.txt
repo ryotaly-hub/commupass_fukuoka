@@ -6,3 +6,29 @@ https://www.nishitetsu.jp/train/
 
 #JR九州
 https://www.jrkyushu.co.jp/trains/
+
+#運賃表の出典（2026-12-26 参照）
+地下鉄 料金表・ちかパス
+https://subway.city.fukuoka.lg.jp/fare/ryokin.php
+地下鉄 区の一覧
+https://subway.city.fukuoka.lg.jp/fare/pdf/renrakuA4Side.pdf
+連絡定期（JR筑肥線）
+https://subway.city.fukuoka.lg.jp/fare/pdf/ryokin_teiki_jr_Commutingadult.pdf
+連絡定期（西鉄貝塚線）
+https://subway.city.fukuoka.lg.jp/fare/pdf/ryokin_teiki_nisi_Commutingadult.pdf
+福岡市高速鉄道連絡運輸規程
+https://www.city.fukuoka.lg.jp/d1w_reiki/reiki_honbun/q003RG00000937.html
+JR九州 旅客営業規則 別表
+https://www.jrkyushu.co.jp/railway/ticket/rule/transport/__icsFiles/afieldfile/2026/10/02/20261001_conditions_of_carriage_01_beppyou.pdf.pdf
+JR九州 普通運賃（運賃改定ガイドブック）
+https://www.jrkyushu.co.jp/railway/kaitei/pdf/241217_unchinkaitei_guidebook.pdf
+SUGOCA 運賃計算の特例
+https://www.jrkyushu.co.jp/sugoca/use/fare/case_2/
+西鉄 運賃表（2026年4月改定）
+https://www.nishitetsu.co.jp/ja/news/news20251224_1/main/0/link/25_094.pdf
+西鉄 営業キロ程表
+https://www.nishitetsu.jp/userfiles/page_contents/53a80e7b713a01418894629fbc7381c9.pdf
+JRの営業キロ・貝塚線の運賃据え置き（Wikipedia 各路線）
+https://ja.wikipedia.org/wiki/西鉄貝塚線
+答え合わせに使った運賃検索
+https://transit.yahoo.co.jp/

@@ -12,19 +12,21 @@
 
 - **ローカル起動**: `python3 -m http.server 8901` → http://localhost:8901/ （Windows では `ローカルサーバー起動.cmd` または `server.ps1`）
   - `file://` で直接開くとインストール・オフライン動作ができないため、確認は必ずローカルサーバー経由で行う。
-- **ビルド／lint／テスト**: 該当コマンド無し（ビルドツール未導入）。
+- **運賃計算のテスト**: `node tests/fares.js`（依存なし）
+- **ビルド／lint**: 該当コマンド無し（ビルドツール未導入）。
 
 ## ディレクトリ構造
 
 ```
 index.html
 css/styles.css
-js/data.js     路線・駅・連絡定期ルール・主要区間の定期代（初期めやす）・祝日・路線図の座標
+js/data.js     路線・駅・連絡定期ルール・公式の運賃表・営業キロ・祝日・路線図の座標
 js/app.js      経路探索・構成候補・出勤日数エンジン・戦略比較・途中下車・払戻し・色分けドロップダウン・UI
 js/lib/        jsPDF, html2canvas（同梱・オフラインPDF用）
 img/hero.webp  ヘッダーの福岡コラージュ（Nano Banana Pro 生成の実写風モンタージュ）
 manifest.webmanifest / sw.js / icons/
 server.ps1 + ローカルサーバー起動.cmd   ローカル確認用
+tests/fares.js  運賃計算の確認
 docs/参考リンク.txt   参照した各社公式ページ
 ```
 
@@ -34,5 +36,5 @@ docs/参考リンク.txt   参照した各社公式ページ
 
 ## 注意事項
 
-- `js/data.js` の `FARE_TABLE` は駅探／NAVITIME／各社公式を参照した「初期めやす」で、`src` に出典を記録している。出典を確認せずに数値だけを書き換えないこと。表に無い区間は `DISCOUNT_MODEL` で1ヶ月定期額から3/6ヶ月を概算する。
+- 金額は `js/data.js` の公式の運賃表・営業キロから `officialFare`（`js/app.js`）が計算する。出典は `FARE_SRC` と各表のコメント、`docs/参考リンク.txt` に記録している。出典を確認せずに数値だけを書き換えないこと。変更後は `node tests/fares.js` を実行する。1ヶ月定期額だけが手入力された区間は `DISCOUNT_MODEL` で1ヶ月定期額から3/6ヶ月を概算する。
 - 3社（西鉄〜地下鉄〜JR/貝塚線）通しの連絡定期は発売されないため分割になる、といった業務ルールを壊さないよう、計算ロジックの変更後は `README.md` 記載の想定ケースで確認する。

@@ -56,8 +56,10 @@ const parseNode = id => { const i = id.indexOf(SEP); return { line: id.slice(0, 
 
 // 駅名 -> 所属路線
 const stationLines = {};
+// 列車が乗換なしで走る駅の並び（直通先の駅を含む）
+const lineRun = L => L.thru ? [L.thru, ...L.st] : L.st;
 for (const [lid, L] of Object.entries(LINES)) {
-  L.st.forEach(s => { (stationLines[s] || (stationLines[s] = [])).push(lid); });
+  lineRun(L).forEach(s => { (stationLines[s] || (stationLines[s] = [])).push(lid); });
 }
 const ALL_STATIONS = Object.keys(stationLines);
 
@@ -75,8 +77,9 @@ function addEdge(u, v, cost, type, extra) {
   (adj[u] || (adj[u] = [])).push(Object.assign({ to: v, cost, type }, extra || {}));
 }
 for (const [lid, L] of Object.entries(LINES)) {
-  for (let i = 0; i < L.st.length - 1; i++) {
-    const u = nodeId(lid, L.st[i]), v = nodeId(lid, L.st[i + 1]);
+  const run = lineRun(L);
+  for (let i = 0; i < run.length - 1; i++) {
+    const u = nodeId(lid, run[i]), v = nodeId(lid, run[i + 1]);
     addEdge(u, v, 1, 'ride'); addEdge(v, u, 1, 'ride');
   }
 }
@@ -159,8 +162,8 @@ function buildOpSegs(clean) {
   let opSegs = [];
   for (const s of clean) {
     const prev = opSegs[opSegs.length - 1];
-    if (prev && prev.op === s.op) { prev.to = s.to; prev.lines.push(s.line); }
-    else opSegs.push({ op: s.op, from: s.from, to: s.to, lines: [s.line] });
+    if (prev && prev.op === s.op) { prev.to = s.to; prev.lines.push(s.line); prev.segs.push(s); }
+    else opSegs.push({ op: s.op, from: s.from, to: s.to, lines: [s.line], segs: [s] });
   }
   // 端の「0駅」セグメント（徒歩連絡で降りるだけの駅）は定期の単位から外す
   if (opSegs.length > 1) {
@@ -172,11 +175,25 @@ function buildOpSegs(clean) {
   return opSegs;
 }
 
-// 経由駅（乗換駅）を指定できるルート探索。via 未指定なら通常の findRoute。
+function reverseRoute(r) {
+  const segs = r.segs.map(s => ({ ...s, from: s.to, to: s.from })).reverse();
+  const xfers = r.xfers.map(x => ({ ...x, at: x.to, to: x.at, fromLine: x.toLine, toLine: x.fromLine })).reverse();
+  return { ...r, path: r.path.slice().reverse(), segs, xfers, opSegs: buildOpSegs(segs) };
+}
+// 手間が同点の経路は探す向きで選ばれ方が変わるので、両方向から探して定期が安い方を使う
+function cheaperRoute(from, to) {
+  const a = findRoute(from, to), b = findRoute(to, from);
+  if (!a || !b) return a;
+  const rev = reverseRoute(b);
+  const m6 = r => Math.min(...passStructures(r).map(st => st.legs.reduce((sum, l) => sum + officialFare(l).m6, 0)));
+  return m6(rev) < m6(a) ? rev : a;
+}
+
+// 経由駅（乗換駅）を指定できるルート探索。via 未指定なら cheaperRoute。
 function routeWithVia(from, to, via) {
-  if (!via || via === from || via === to) return findRoute(from, to);
+  if (!via || via === from || via === to) return cheaperRoute(from, to);
   const r1 = findRoute(from, via), r2 = findRoute(via, to);
-  if (!r1 || !r2) return findRoute(from, to);
+  if (!r1 || !r2) return cheaperRoute(from, to);
   const segs = r1.segs.concat(r2.segs.map(s => Object.assign({}, s)));
   const xfers = r1.xfers.slice();
   const lastL = r1.segs[r1.segs.length - 1], firstL = r2.segs[0];
@@ -198,7 +215,7 @@ function routeWithVia(from, to, via) {
   const boundaries = new Set();
   opSegs.forEach(s => { boundaries.add(s.from); boundaries.add(s.to); });
   xfers.forEach(x => { boundaries.add(x.at); boundaries.add(x.to); });
-  if (!boundaries.has(via)) return findRoute(from, to);
+  if (!boundaries.has(via)) return cheaperRoute(from, to);
   return { path: r1.path.concat(r2.path), segs: clean, xfers, opSegs, cost: r1.cost + r2.cost, via };
 }
 
@@ -225,13 +242,13 @@ function passStructures(route) {
   const out = [];
   if (os.length === 1) {
     out.push({ type: 'single', label: `${OPERATORS[os[0].op].name}のみ・定期1枚`,
-      legs: [{ op: os[0].op, from: os[0].from, to: os[0].to }] });
+      legs: [{ op: os[0].op, from: os[0].from, to: os[0].to, parts: os }] });
     return out;
   }
   // 分割（各事業者ぶん）
   out.push({
     type: 'split', label: `分割定期（${os.length}枚）`,
-    legs: os.map(s => ({ op: s.op, from: s.from, to: s.to })),
+    legs: os.map(s => ({ op: s.op, from: s.from, to: s.to, parts: [s] })),
     note: '各社の窓口・券売機でそれぞれ購入。IC1枚に載る場合あり。',
   });
   // 2社連絡
@@ -241,18 +258,18 @@ function passStructures(route) {
     if (rule && rule.ok) {
       out.unshift({
         type: 'renraku', label: '連絡定期（1枚）',
-        legs: [{ op: 'renraku', from: os[0].from, to: os[1].to, ab: [os[0].op, os[1].op] }],
+        legs: [{ op: 'renraku', from: os[0].from, to: os[1].to, ab: [os[0].op, os[1].op], parts: os }],
         note: rule.where,
       });
     }
   }
-  // JR〜地下鉄〜JR の通過連絡。JRの額は前後の区間を通算した距離で決まり、区間別の額の合計とは違うので手入力にする
+  // JR〜地下鉄〜JR の通過連絡
   const jrThrough = isJrThrough(os);
   if (jrThrough) {
     out.unshift({
       type: 'renraku', label: '連絡定期（1枚）',
-      legs: [{ op: 'renraku', from: os[0].from, to: os[2].to, ab: os.map(s => s.op) }],
-      note: '姪浜・博多乗換の全区間を1枚に。額は定期券うりばか JR の窓口で確認。',
+      legs: [{ op: 'renraku', from: os[0].from, to: os[2].to, ab: os.map(s => s.op), parts: os }],
+      note: '姪浜・博多乗換の全区間を1枚に。JR の額は前後の区間を通算した距離で計算。',
     });
   }
   // 3社以上：隣り合う2社が連絡可なら「部分連絡＋分割」
@@ -264,8 +281,8 @@ function passStructures(route) {
       if (CONNECT_RULES[pk] && CONNECT_RULES[pk].ok && THREE_OP_CONNECT_OK === false) {
         const legs = [];
         for (let j = 0; j < os.length; j++) {
-          if (j === i) { legs.push({ op: 'renraku', from: os[i].from, to: os[i + 1].to, ab: [os[i].op, os[i + 1].op] }); j++; }
-          else legs.push({ op: os[j].op, from: os[j].from, to: os[j].to });
+          if (j === i) { legs.push({ op: 'renraku', from: os[i].from, to: os[i + 1].to, ab: [os[i].op, os[i + 1].op], parts: [os[i], os[i + 1]] }); j++; }
+          else legs.push({ op: os[j].op, from: os[j].from, to: os[j].to, parts: [os[j]] });
         }
         out.push({ type: 'part', label: `部分連絡＋分割（${legs.length}枚）`, legs,
           note: `${OPERATORS[os[i].op].name}〜${OPERATORS[os[i + 1].op].name}を連絡定期に。${through}` });
@@ -278,12 +295,63 @@ function passStructures(route) {
 /* ---------------------------------------------------------------------------
  * 運賃の解決
  * ------------------------------------------------------------------------- */
-function tableLookup(a, b) {
-  for (const r of FARE_TABLE) {
-    const [x, y] = r.key.split('|');
-    if ((x === a && y === b) || (x === b && y === a)) return r;
+const sum4 = (a, b) => a.map((v, i) => v + b[i]);
+const byKm = (table, km) => table.find(r => km <= r[0])[1];
+
+// 以下の3つは [片道, 1ヶ月, 3ヶ月, 6ヶ月]
+function subwayZone(a, b) {
+  const [i, j] = [a, b].map(s => SUBWAY_ZONES.st.indexOf(s)).sort((x, y) => x - y);
+  return +SUBWAY_ZONES.rows[j][i];
+}
+function nishiFare(segs) {
+  const held = segs.length === 1 && NISHI_HELD_KM[pairKey(segs[0].from, segs[0].to)];
+  const km = held || Math.ceil(segs.reduce((a, s) => a + segKm10(s), 0) / 10);
+  const m1 = NISHI_PASS[km - 1], up10 = v => Math.ceil(v / 1000) * 10;
+  return [byKm(NISHI_TICKET, km), m1, up10(m1 * 3 * 95), up10(m1 * 6 * 90)];
+}
+// JR は経路どおりの距離。香椎線（地方交通線）は営業キロの1.1倍（擬制キロ）で数える
+function jrFare(segs) {
+  let trunk = 0, local = 0, trunk2 = 66 + 57, local2 = 63;   // 2 の付く方は環状部を逆に回った距離
+  for (const s of segs) {
+    const km = segKm10(s), sign = JR_LOOP[s.line] ? km - 2 * loopKm10(s) : km;
+    if (s.line === 'kashii') { local += km; local2 += sign; } else { trunk += km; trunk2 += sign; }
   }
-  return null;
+  const f = jrFareByKm(trunk, local);
+  return [Math.min(f[0], jrFareByKm(trunk2, local2)[0]), ...f.slice(1)];
+}
+function loopKm10(s) {
+  const [a, b] = JR_LOOP[s.line], [x, y] = [s.from, s.to].map(st => LINE_KM[s.line][st]).sort((p, q) => p - q);
+  return Math.max(0, Math.round((Math.min(b, y) - Math.max(a, x)) * 10));
+}
+function jrFareByKm(trunk, local) {
+  const km = Math.ceil((trunk + Math.round(local * 1.1)) / 10), real = Math.ceil((trunk + local) / 10);
+  const special = !local ? [] : trunk ? JR_MIXED_SPECIAL : JR_LOCAL_SPECIAL;
+  const hit = special.find(r => r[0] === km && (!r[1] || r[1] === real));
+  return hit ? hit.slice(2) : [byKm(JR_TICKET, km), ...JR_PASS[km - 1]];
+}
+// 営業キロ×10（小数の誤差を避けるため整数で持つ）
+function segKm10(s) { return Math.round(Math.abs(LINE_KM[s.line][s.from] - LINE_KM[s.line][s.to]) * 10); }
+
+// 公式の運賃表から区間の額を出す -> {ic, m1, m3, m6, src}
+function officialFare(leg) {
+  const parts = leg.parts.filter(p => p.from !== p.to);   // 徒歩だけ・経由指定で同じ駅に戻る区間は除く
+  if (!parts.length) return {};
+  const sub = parts.find(p => p.op === 'subway');
+  const other = parts.filter(p => p.op !== 'subway');
+  const op = other.length ? other[0].op : null;
+  const zone = sub && subwayZone(sub.from, sub.to);
+  const chika = zone >= 4;
+  let f = !sub ? [0, 0, 0, 0] : chika ? [SUBWAY_FARES[zone - 1][0], ...CHIKA_PASS] : SUBWAY_FARES[zone - 1];
+  if (op) f = sum4(f, (op === 'jr' ? jrFare : nishiFare)(other.flatMap(p => p.segs)));
+  let src = [sub && 'subway', op].filter(Boolean).map(o => FARE_SRC[o]).join('＋') + (chika ? '・ちかパス' : '');
+  // 姪浜・貝塚接続の近い区間は、合算ではなく割引後の公式額
+  const disc = sub && other.length === 1
+    && (RENRAKU_DISCOUNT[other[0].from] || RENRAKU_DISCOUNT[other[0].to] || [])[zone - 1];
+  if (disc) {
+    const [off, ...pass] = disc;
+    f = [f[0] - off, ...pass]; src = '福岡市地下鉄 連絡定期料金表（割引区間）';
+  }
+  return { ic: f[0], m1: f[1], m3: f[2], m6: f[3], src, chika };
 }
 // 往復で同じ額なので向きは区別しない。同じ2駅でも地下鉄のみと連絡定期は別の額なので op は区別する
 function legKey(leg) { return pairKey(leg.from, leg.to) + '|' + leg.op; }
@@ -299,17 +367,17 @@ function oldFareOp(from, to) {
 function resolveLeg(leg) {
   const k = legKey(leg);
   const user = state.fares[k];
-  const t = tableLookup(leg.from, leg.to);
-  let m1, m3, m6, ic, src, estimated = false;
+  const t = officialFare(leg);
+  let m1, m3, m6, ic, src, chika = false, estimated = false;
 
   if (user && user.m1) {
     m1 = +user.m1;
     m3 = user.m3 ? +user.m3 : null;
     m6 = user.m6 ? +user.m6 : null;
-    ic = user.ic ? +user.ic : (t ? t.ic : null);
+    ic = user.ic ? +user.ic : t.ic;
     src = '手入力';
-  } else if (t) {
-    m1 = t.m1; m3 = t.m3; m6 = t.m6; ic = t.ic; src = t.src;
+  } else {
+    ({ m1, m3, m6, ic, src, chika } = t);
   }
 
   const dm = DISCOUNT_MODEL[leg.op] || DISCOUNT_MODEL.subway;
@@ -317,7 +385,7 @@ function resolveLeg(leg) {
   if (m1 && m6 == null) { m6 = Math.round(m1 * dm.m6 / 10) * 10; estimated = true; }
 
   const needInput = !m1;
-  return { m1, m3, m6, icRound: ic ? ic * 2 : null, estimated, src, needInput, op: leg.op, key: k };
+  return { m1, m3, m6, icRound: ic ? ic * 2 : null, estimated, src, chika, needInput, op: leg.op, key: k };
 }
 
 function resolveStructure(st) {
@@ -911,7 +979,7 @@ function renderRouteTab() {
         ? `連絡定期（${lg.ab.map(o => OPERATORS[o].name).join('＋')}）` : OPERATORS[lg.op].name;
       line.innerHTML = `<span class="op op-${lg.op}">${opName}</span> ${lg.from} → ${lg.to}　` +
         (lf.needInput ? '<b class="warn">運賃タブで入力</b>'
-          : `${YEN(lf.m1)}/月${lf.estimated ? ' <span class="est">推定</span>' : ''}`);
+          : `${YEN(lf.m1)}/月${lf.estimated ? ' <span class="est">推定</span>' : ''}${lf.chika ? '（地下鉄は全線乗り放題の「ちかパス」）' : ''}`);
       body.appendChild(line);
     });
     if (st.note) body.appendChild(el('div', 'sc-note', st.note));
@@ -942,15 +1010,15 @@ function renderFareTab() {
   structs.forEach(st => st.legs.forEach(lg => { legs[legKey(lg)] = lg; }));
 
   box.appendChild(el('p', 'muted small',
-    '定期額が分かる区間は自動で入っています（初期めやす）。実額は各社の運賃検索で確認し、違えば上書きしてください。1ヶ月だけ入れれば3/6ヶ月は概算します。'));
+    '各社の公式の運賃表から計算した額が入っています。経由や改定で実額と違うときは上書きしてください。1ヶ月だけ入れれば3/6ヶ月は概算します。'));
 
   for (const [k, lg] of Object.entries(legs)) {
-    const t = tableLookup(lg.from, lg.to);
+    const t = officialFare(lg);
     const u = state.fares[k] || {};
     const card = el('div', 'farecard');
     const opName = lg.op === 'renraku' ? '連絡定期' : OPERATORS[lg.op].name;
     card.appendChild(el('div', 'fc-head', `${opName}　${lg.from} → ${lg.to}`));
-    if (t) card.appendChild(el('div', 'fc-src', `初期値: ${t.src}`));
+    if (t.src) card.appendChild(el('div', 'fc-src', `初期値: ${t.src}`));
 
     const grid = el('div', 'fc-grid');
     const mk = (label, field, ph) => {
@@ -967,10 +1035,10 @@ function renderFareTab() {
       wrap.appendChild(inp);
       return wrap;
     };
-    grid.appendChild(mk('片道IC(円)', 'ic', t ? t.ic : ''));
-    grid.appendChild(mk('1ヶ月(円)', 'm1', t ? t.m1 : ''));
-    grid.appendChild(mk('3ヶ月(円)', 'm3', t ? t.m3 : ''));
-    grid.appendChild(mk('6ヶ月(円)', 'm6', t ? t.m6 : ''));
+    grid.appendChild(mk('片道IC(円)', 'ic', t.ic));
+    grid.appendChild(mk('1ヶ月(円)', 'm1', t.m1));
+    grid.appendChild(mk('3ヶ月(円)', 'm3', t.m3));
+    grid.appendChild(mk('6ヶ月(円)', 'm6', t.m6));
     card.appendChild(grid);
 
     const links = el('div', 'fc-links');
