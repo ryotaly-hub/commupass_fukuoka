@@ -213,6 +213,13 @@ function currentRoute() {
  * ------------------------------------------------------------------------- */
 function pairKey(a, b) { return [a, b].sort().join('|'); }
 
+// JR筑肥線〜地下鉄空港線（姪浜〜博多）〜JR は全区間を1枚で買える（通過連絡）。
+// 出典: 福岡市高速鉄道連絡運輸規程 別表第1の2（2026-12-26 参照）
+function isJrThrough(os) {
+  return os.length === 3 && os[0].op === 'jr' && os[2].op === 'jr'
+    && os[1].lines.every(l => l === 'kuko') && pairKey(os[1].from, os[1].to) === pairKey('姪浜', '博多');
+}
+
 function passStructures(route) {
   const os = route.opSegs;
   const out = [];
@@ -241,6 +248,8 @@ function passStructures(route) {
   }
   // 3社以上：隣り合う2社が連絡可なら「部分連絡＋分割」
   if (os.length >= 3) {
+    const through = isJrThrough(os) ? '全区間1枚の連絡定期も発売あり（額は窓口で確認）。'
+      : `${os.map(s => OPERATORS[s.op].name).join('〜')}通しの連絡定期は発売なし。`;
     for (let i = 0; i < os.length - 1; i++) {
       const pk = pairKey(os[i].op, os[i + 1].op);
       if (CONNECT_RULES[pk] && CONNECT_RULES[pk].ok && THREE_OP_CONNECT_OK === false) {
@@ -250,7 +259,7 @@ function passStructures(route) {
           else legs.push({ op: os[j].op, from: os[j].from, to: os[j].to });
         }
         out.push({ type: 'part', label: `部分連絡＋分割（${legs.length}枚）`, legs,
-          note: `${OPERATORS[os[i].op].name}〜${OPERATORS[os[i + 1].op].name}を連絡定期に。3社通しの連絡定期は発売なし。` });
+          note: `${OPERATORS[os[i].op].name}〜${OPERATORS[os[i + 1].op].name}を連絡定期に。${through}` });
       }
     }
   }
@@ -906,6 +915,7 @@ function renderRouteTab() {
     box.appendChild(card);
   });
 
+  if (isJrThrough(route.opSegs)) return;
   const tip = el('p', 'muted small',
     '※ 連絡定期が「あり」でも、3社（西鉄〜地下鉄〜JR/貝塚線）通しの連絡定期は発売されません。分割定期になります。');
   box.appendChild(tip);
