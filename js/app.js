@@ -15,7 +15,7 @@ const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) 
  * ------------------------------------------------------------------------- */
 const now = new Date();
 let state = {
-  from: '', to: '', via: '', structIdx: 0,
+  from: '', to: '', via: '', structKey: '',   // structKey: 選んだ構成（空なら最安）
   fares: {},                       // "A|B" -> {m1,m3,m6,ic}
   holiday: {
     preset: 'weekday_holiday',
@@ -299,6 +299,16 @@ function resolveStructure(st) {
     estimated: legs.some(l => l.estimated),
   };
 }
+
+// 構成候補を総額（6ヶ月）の安い順に。運賃が未入力の構成は最後
+const structCost = s => s.m6 || s.m1 * 6;
+function rankedStructures(route) {
+  return passStructures(route).map(resolveStructure)
+    .sort((a, b) => (b.complete - a.complete) || (structCost(a) - structCost(b)));
+}
+// 運賃入力で順番が変わっても選択がずれないよう、番号ではなく区間の組み合わせで覚える
+const structKey = s => s.legs.map(l => l.op + ':' + legKey(l)).join('/');
+const selectedStruct = structs => structs.find(s => structKey(s) === state.structKey) || structs[0];
 
 /* ---------------------------------------------------------------------------
  * 出勤日数エンジン
@@ -592,7 +602,7 @@ function chooseStn(v) {
   closeStnPop();
   if (!t) return;
   state[t] = v;
-  state.structIdx = 0;
+  state.structKey = '';
   $('#' + t + 'Sel').value = v;
   updateStnBtn(t);
   save();
@@ -813,6 +823,7 @@ function closeRouteMap() {
 function setTab(name) {
   $$('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === name));
   $$('.panel').forEach(p => p.classList.toggle('active', p.id === 'panel-' + name));
+  if (name === 'route') renderRouteTab();
   if (name === 'result') recompute();
   if (name === 'fare') renderFareTab();
 }
@@ -847,15 +858,15 @@ function renderRouteTab() {
   box.appendChild(rl);
 
   // 定期券の構成候補
-  const structs = passStructures(route).map(resolveStructure);
+  const structs = rankedStructures(route);
+  const selected = selectedStruct(structs);
   state._structs = structs; state._route = route;
-  if (state.structIdx >= structs.length) state.structIdx = 0;
 
   const h = el('h3', null, '定期券の買い方 候補'); box.appendChild(h);
-  structs.forEach((st, i) => {
-    const card = el('label', 'structcard' + (i === state.structIdx ? ' sel' : ''));
-    const radio = el('input'); radio.type = 'radio'; radio.name = 'struct'; radio.checked = i === state.structIdx;
-    radio.onchange = () => { state.structIdx = i; save(); renderRouteTab(); };
+  structs.forEach(st => {
+    const card = el('label', 'structcard' + (st === selected ? ' sel' : ''));
+    const radio = el('input'); radio.type = 'radio'; radio.name = 'struct'; radio.checked = st === selected;
+    radio.onchange = () => { state.structKey = structKey(st); save(); renderRouteTab(); };
     card.appendChild(radio);
     const body = el('div', 'sc-body');
     body.appendChild(el('div', 'sc-title', st.label));
@@ -1086,8 +1097,8 @@ function recompute() {
   }
   const route = currentRoute();
   if (!route) { box.appendChild(el('p', 'warn', '経路が見つかりません。')); return; }
-  const structs = passStructures(route).map(resolveStructure);
-  if (state.structIdx >= structs.length) state.structIdx = 0;
+  const structs = rankedStructures(route);
+  const selected = selectedStruct(structs);
 
   // --- 1. 最適な構成 ---
   const usable = structs.filter(s => s.complete);
@@ -1095,8 +1106,7 @@ function recompute() {
   if (!usable.length) {
     sec1.appendChild(el('p', 'warn', '運賃が未入力です。「運賃」タブで入力してください。'));
   } else {
-    const ranked = usable.slice().sort((a, b) => (a.m6 || a.m1 * 6) - (b.m6 || b.m1 * 6));
-    ranked.forEach((s, i) => {
+    usable.forEach((s, i) => {
       const r = el('div', 'rankrow' + (i === 0 ? ' top' : ''));
       r.innerHTML = `<div class="rk">${i + 1}</div><div class="rkbody">` +
         `<b>${s.label}</b>${s.estimated ? ' <span class="est">一部推定</span>' : ''}<br>` +
@@ -1104,18 +1114,16 @@ function recompute() {
         (s.note ? `<br><span class="small muted">${s.note}</span>` : '') + `</div>`;
       sec1.appendChild(r);
     });
-    if (ranked.length > 1)
+    if (usable.length > 1)
       sec1.appendChild(el('p', 'small muted',
-        `1番安い構成と2番の差は6ヶ月あたり ${YEN((ranked[1].m6 || ranked[1].m1 * 6) - (ranked[0].m6 || ranked[0].m1 * 6))}。`));
+        `1番安い構成と2番の差は6ヶ月あたり ${YEN(structCost(usable[1]) - structCost(usable[0]))}。`));
     if (structs.length > usable.length)
       sec1.appendChild(el('p', 'small muted',
         `他に ${structs.length - usable.length} 通りの構成があります（運賃が未入力）。「運賃」タブで入れると比較に加わります。`));
   }
   box.appendChild(sec1);
 
-  const chosen = usable.length
-    ? (structs[state.structIdx].complete ? structs[state.structIdx] : usable.slice().sort((a, b) => (a.m6 || a.m1 * 6) - (b.m6 || b.m1 * 6))[0])
-    : null;
+  const chosen = selected.complete ? selected : usable[0];
   if (!chosen) return;
 
   const fare = { m1: chosen.m1, m3: chosen.m3, m6: chosen.m6, icRound: chosen.icRound };
@@ -1300,7 +1308,7 @@ function init() {
     [state.from, state.to] = [state.to, state.from];
     $('#fromSel').value = state.from; $('#toSel').value = state.to;
     updateStnBtn('from'); updateStnBtn('to');
-    state.structIdx = 0; save(); renderRouteTab();
+    state.structKey = ''; save(); renderRouteTab();
   };
   $$('.tab').forEach(t => t.onclick = () => setTab(t.dataset.tab));
   $('#mapBtn').onclick = openRouteMap;
