@@ -1,5 +1,5 @@
 /* オフラインキャッシュ（アプリ本体一式）。 */
-const CACHE = 'commupass-fukuoka-v7';
+const CACHE = 'commupass-fukuoka-v8';
 const ASSETS = [
   './',
   './index.html',

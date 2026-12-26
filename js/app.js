@@ -16,7 +16,7 @@ const el = (tag, cls, txt) => { const e = document.createElement(tag); if (cls) 
 const now = new Date();
 let state = {
   from: '', to: '', via: '', structKey: '',   // structKey: 選んだ構成（空なら最安）
-  fares: {},                       // "A|B" -> {m1,m3,m6,ic}
+  fares: {},                       // "A|B|op" -> {m1,m3,m6,ic}
   holiday: {
     preset: 'weekday_holiday',
     restDows: [0, 6], useHolidays: true, useYearEnd: true, altSat: 0,
@@ -33,6 +33,14 @@ function load() {
   try {
     const s = JSON.parse(localStorage.getItem(LS_KEY));
     if (s && typeof s === 'object') state = Object.assign(state, s);
+    // 旧データのキーは向きつき・会社なし（"A|B"）なので揃える。両方向とも入力済みなら後の方を優先
+    const fares = {};
+    for (const [k, f] of Object.entries(state.fares || {})) {
+      const [from, to, op] = k.split('|');
+      const key = legKey({ from, to, op: op || oldFareOp(from, to) });
+      fares[key] = Object.assign({}, fares[key], f);
+    }
+    state.fares = fares;
   } catch (e) { /* ignore */ }
 }
 function save() {
@@ -259,7 +267,15 @@ function tableLookup(a, b) {
   }
   return null;
 }
-function legKey(leg) { return `${leg.from}|${leg.to}`; }
+// 往復で同じ額なので向きは区別しない。同じ2駅でも地下鉄のみと連絡定期は別の額なので op は区別する
+function legKey(leg) { return pairKey(leg.from, leg.to) + '|' + leg.op; }
+// op の無い旧キーがどの定期の額だったかを、当時と同じ向きの経路から求める
+function oldFareOp(from, to) {
+  const r = findRoute(from, to);
+  const op = r && r.opSegs.length === 1 && r.opSegs[0].op;
+  const on = st => stationLines[st].some(l => LINES[l].op === op);
+  return op && on(from) && on(to) ? op : 'renraku';   // 両駅が同じ会社の駅でなければ単独定期ではない
+}
 
 // -> {m1,m3,m6,icRound, estimated, src, needInput}
 function resolveLeg(leg) {
@@ -307,7 +323,7 @@ function rankedStructures(route) {
     .sort((a, b) => (b.complete - a.complete) || (structCost(a) - structCost(b)));
 }
 // 運賃入力で順番が変わっても選択がずれないよう、番号ではなく区間の組み合わせで覚える
-const structKey = s => s.legs.map(l => l.op + ':' + legKey(l)).join('/');
+const structKey = s => s.legs.map(l => `${l.op}:${l.from}|${l.to}`).join('/');
 const selectedStruct = structs => structs.find(s => structKey(s) === state.structKey) || structs[0];
 
 /* ---------------------------------------------------------------------------
